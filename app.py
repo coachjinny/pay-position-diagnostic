@@ -27,8 +27,17 @@ def percentile(rel, row):
     qs = row[[f'q{p}' for p in range(0,101,5)]].values.astype(float)
     return float(np.interp(rel, qs, np.arange(0,101,5)))
 
+def won(v):
+    return f'{v/10000:,.2f}억 원' if abs(v) >= 10000 else f'{v:,.0f}만 원'
+
 st.title('보상 포지션 진단기')
 st.caption('우리 회사 임금이 같은 업종 안에서 어디쯤인지, 그리고 임금을 올리면 인력 유출이 얼마나 줄어들 것으로 예상되는지 계산합니다.')
+st.success('**분석 결과 한 줄 요약** · 업계보다 임금이 낮을수록 사람이 더 많이 떠납니다. 하지만 전 직원 일괄 인상으로 줄어드는 이직비용은 추가 인건비보다 작은 경우가 많습니다. 아래에서 우리 회사의 손익분기 인상률을 확인해 보세요.')
+with st.expander('사용법 (3단계)', expanded=False):
+    st.markdown('1. 왼쪽 메뉴 **1. 우리 회사 정보**에 업종, 지역, 직원 수, 월평균 임금, 업력을 입력합니다.\n'
+                '2. **2. 인상 시나리오**에서 우리 회사 인상률과 업계 예상 인상률, 이직자 1인당 대체비용을 정합니다.\n'
+                '3. ①에서 업계 내 위치를, ②에서 연간 효과를, ③에서 인상률별 손익분기 지점을 확인합니다.\n\n'
+                '상대임금은 업계도 함께 오른다는 점을 반영해 **두 인상률의 차이**만큼만 움직입니다.')
 
 with st.sidebar:
     st.header('1. 우리 회사 정보')
@@ -40,7 +49,7 @@ with st.sidebar:
     wage = st.number_input('직원 월평균 임금(만원, 세전)', min_value=100, max_value=2000, value=int(round(row['median_wage']/1e4)), step=10)
     age = st.number_input('업력(년)', min_value=0, max_value=60, value=15)
     st.header('2. 인상 시나리오')
-    raise_pct = st.slider('우리 회사 인상률(%)', 0.0, 10.0, 3.0, 0.5)
+    raise_pct = st.slider('우리 회사 인상률(%)', 0.0, 10.0, 5.0, 0.5)
     mkt_pct = st.slider('업계 예상 인상률(%)', 0.0, 10.0, 3.0, 0.5, help='업계 중앙값도 함께 오르므로, 상대임금은 두 인상률의 차이만큼 움직입니다.')
     repl = st.number_input('이직자 1인당 대체비용(만원)', min_value=0, max_value=20000, value=1000, step=100,
                            help='채용·교육·생산성 손실을 합친 자사 기준 금액을 입력하세요. 기본값 1,000만원은 계산용 예시이며 근거 있는 수치가 아닙니다.')
@@ -55,16 +64,20 @@ saved = (leave0-leave1)*repl
 
 st.subheader('① 우리 회사의 보상 포지션')
 c1,c2,c3 = st.columns(3)
-c1.metric('업종 중앙값 대비 상대임금', f'{rel0:.2f}', help='1.00 = 업종 중앙값과 같음')
+c1.metric('상대임금', f'{rel0:.2f}', help='업종 중앙값 대비 비율. 1.00 = 업종 중앙값과 같음')
 c2.metric('업종 내 백분위', f'{percentile(rel0,row):.0f}%', help=f'같은 업종 법인 {int(row["n"])}곳 중 위치 (100%에 가까울수록 높음)')
-c3.metric('업종 중앙값(추정 월평균)', f'{med:,.0f}만원')
+c3.metric('업종 중앙값 임금', f'{med:,.0f}만 원', help='국민연금 고지금액으로 역산한 추정 월평균')
 
 st.subheader('② 예상 인력 유출과 인상 효과 (연간)')
-c1,c2,c3,c4 = st.columns(4)
-c1.metric('현재 예상 유출', f'{leave0:,.1f}명', f'월 {r0*100:.2f}%', delta_color='off')
-c2.metric('인상 후 예상 유출', f'{leave1:,.1f}명', f'{leave1-leave0:+.1f}명', delta_color='inverse')
-c3.metric('추가 인건비', f'{cost:,.0f}만원')
-c4.metric('줄어든 대체비용', f'{saved:,.0f}만원', f'순효과 {saved-cost:+,.0f}만원', delta_color='normal')
+c1,c2 = st.columns(2)
+c1.metric('현재 예상 유출(연간)', f'{leave0:,.1f}명', help=f'예상 월 유출률 {r0*100:.2f}% × 12개월 × 직원 수')
+c2.metric('인상 후 예상 유출(연간)', f'{leave1:,.1f}명', f'{leave1-leave0:+.1f}명' if abs(leave1-leave0)>=0.05 else None, delta_color='inverse')
+c3,c4,c5 = st.columns(3)
+c3.metric('추가 인건비(연간)', won(cost), help='기본급 인상분만 계산(4대 보험 등 제외)')
+c4.metric('줄어든 대체비용(연간)', won(saved))
+c5.metric('순효과', won(saved-cost), help='줄어든 대체비용 − 추가 인건비. 음수면 이직비용 절감만으로는 인상 비용이 회수되지 않음')
+if raise_pct <= mkt_pct:
+    st.caption('우리 회사 인상률이 업계 예상 인상률 이하이면 상대임금이 오르지 않아 유출 감소 효과가 나타나지 않습니다.')
 
 st.subheader('③ 인상률별 비교')
 grid = np.arange(0, 10.5, 0.5)
@@ -75,7 +88,7 @@ for p in grid:
                  '추가 인건비(만원)': round(size*wage*p/100*12), '줄어든 대체비용(만원)': round((leave0-lv)*repl if p>=0 else 0)})
 tab = pd.DataFrame(rows)
 tab['줄어든 대체비용(만원)'] = ((tab['예상 유출(명)'].iloc[0]-tab['예상 유출(명)'])*repl).round()
-st.line_chart(tab.set_index('인상률(%)')[['추가 인건비(만원)','줄어든 대체비용(만원)']])
+st.line_chart((tab.set_index('인상률(%)')[['추가 인건비(만원)','줄어든 대체비용(만원)']]/10000).rename(columns=lambda c: c.replace('(만원)','(억 원)')), y_label='억 원', x_label='우리 회사 인상률(%)')
 be = tab[tab['줄어든 대체비용(만원)']>=tab['추가 인건비(만원)']]
 st.write('두 선이 만나는 지점이 손익분기 인상률입니다. ' + ('현재 입력값에서는 인상으로 줄어드는 대체비용이 추가 인건비를 넘는 구간이 0% 이후에 없습니다.' if be['인상률(%)'].max()<=0 else f'현재 입력값에서 대체비용 절감이 추가 인건비 이상인 최대 인상률은 {be["인상률(%)"].max():.1f}%입니다.'))
 with st.expander('표로 보기'):
